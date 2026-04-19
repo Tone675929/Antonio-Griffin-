@@ -1,0 +1,743 @@
+// Copyright 2021 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package com.google.ads.googleads.examples.advancedoperations;
+
+import static com.google.ads.googleads.examples.utils.CodeSampleHelper.getPrintableDateTime;
+import static com.google.ads.googleads.v22.enums.EuPoliticalAdvertisingStatusEnum.EuPoliticalAdvertisingStatus.DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING;
+
+import com.beust.jcommander.Parameter;
+import com.google.ads.googleads.examples.utils.ArgumentNames;
+import com.google.ads.googleads.examples.utils.CodeSampleParams;
+import com.google.ads.googleads.lib.GoogleAdsClient;
+import com.google.ads.googleads.v22.common.AudienceInfo;
+import com.google.ads.googleads.v22.common.ImageAsset;
+import com.google.ads.googleads.v22.common.LanguageInfo;
+import com.google.ads.googleads.v22.common.LocationInfo;
+import com.google.ads.googleads.v22.common.MaximizeConversionValue;
+import com.google.ads.googleads.v22.common.SearchThemeInfo;
+import com.google.ads.googleads.v22.common.TextAsset;
+import com.google.ads.googleads.v22.enums.AdvertisingChannelTypeEnum.AdvertisingChannelType;
+import com.google.ads.googleads.v22.enums.AssetAutomationStatusEnum.AssetAutomationStatus;
+import com.google.ads.googleads.v22.enums.AssetAutomationTypeEnum.AssetAutomationType;
+import com.google.ads.googleads.v22.enums.AssetFieldTypeEnum.AssetFieldType;
+import com.google.ads.googleads.v22.enums.AssetGroupStatusEnum.AssetGroupStatus;
+import com.google.ads.googleads.v22.enums.BudgetDeliveryMethodEnum.BudgetDeliveryMethod;
+import com.google.ads.googleads.v22.enums.CampaignStatusEnum.CampaignStatus;
+import com.google.ads.googleads.v22.errors.GoogleAdsError;
+import com.google.ads.googleads.v22.errors.GoogleAdsException;
+import com.google.ads.googleads.v22.resources.Asset;
+import com.google.ads.googleads.v22.resources.AssetGroup;
+import com.google.ads.googleads.v22.resources.AssetGroupAsset;
+import com.google.ads.googleads.v22.resources.AssetGroupSignal;
+import com.google.ads.googleads.v22.resources.Campaign;
+import com.google.ads.googleads.v22.resources.Campaign.AssetAutomationSetting;
+import com.google.ads.googleads.v22.resources.Campaign.AssetAutomationSettingOrBuilder;
+import com.google.ads.googleads.v22.resources.CampaignAsset;
+import com.google.ads.googleads.v22.resources.CampaignBudget;
+import com.google.ads.googleads.v22.resources.CampaignCriterion;
+import com.google.ads.googleads.v22.services.AssetGroupAssetOperation;
+import com.google.ads.googleads.v22.services.AssetGroupOperation;
+import com.google.ads.googleads.v22.services.AssetGroupSignalOperation;
+import com.google.ads.googleads.v22.services.AssetOperation;
+import com.google.ads.googleads.v22.services.CampaignAssetOperation;
+import com.google.ads.googleads.v22.services.CampaignBudgetOperation;
+import com.google.ads.googleads.v22.services.CampaignCriterionOperation;
+import com.google.ads.googleads.v22.services.CampaignOperation;
+import com.google.ads.googleads.v22.services.GoogleAdsServiceClient;
+import com.google.ads.googleads.v22.services.MutateGoogleAdsResponse;
+import com.google.ads.googleads.v22.services.MutateOperation;
+import com.google.ads.googleads.v22.services.MutateOperationResponse;
+import com.google.ads.googleads.v22.utils.ResourceNames;
+import com.google.common.collect.ImmutableList;
+import com.google.common.io.ByteStreams;
+import com.google.protobuf.ByteString;
+import com.google.protobuf.Descriptors.FieldDescriptor;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map.Entry;
+import java.util.stream.Collectors;
+import org.joda.time.DateTime;
+
+/**
+ * This example shows how to create a Performance Max campaign.
+ *
+ * <p>For more information about Performance Max campaigns, see
+ * https://developers.google.com/google-ads/api/docs/performance-max/overview
+ *
+ * <p>Prerequisites: - You must have at least one conversion action in the account. For more about
+ * conversion actions, see
+ * https://developers.google.com/google-ads/api/docs/conversions/overview#conversion_actions
+ *
+ * <p>This example uses the default customer conversion goals. For an example of setting
+ * campaign-specific conversion goals, see {@link
+ * com.google.ads.googleads.examples.shoppingads.AddPerformanceMaxRetailCampaign}.
+ */
+public class AddPerformanceMaxCampaign {
+
+  // We specify temporary IDs that are specific to a single mutate request. Temporary IDs are always
+  // negative and unique within one mutate request.
+  //
+  // <p>See https://developers.google.com/google-ads/api/docs/mutating/best-practices for further
+  // details.
+  //
+  // <p>These temporary IDs are fixed because they are used in multiple places.
+  private static final int BUDGET_TEMPORARY_ID = -1;
+  private static final int PERFORMANCE_MAX_CAMPAIGN_TEMPORARY_ID = -2;
+  private static final int ASSET_GROUP_TEMPORARY_ID = -3;
+
+  // There are also entities that will be created in the same request but do not
+  // need to be fixed temporary IDs because they are referenced only once.
+  private static long temporaryId = ASSET_GROUP_TEMPORARY_ID - 1;
+
+  private static class AddPerformanceMaxCampaignParams extends CodeSampleParams {
+
+    @Parameter(names = ArgumentNames.CUSTOMER_ID, required = true)
+    private Long customerId;
+
+    @Parameter(
+        names = ArgumentNames.AUDIENCE_ID,
+        description =
+            "An audience ID to use to improve the targeting of the Performance Max campaign")
+    private Long audienceId;
+
+    @Parameter(
+        names = ArgumentNames.BRAND_GUIDELINES_ENABLED,
+        arity = 1,
+        description =
+            "A boolean value indicating if the created campaign is enabled for brand guidelines")
+    private boolean brandGuidelinesEnabled = true;
+  }
+
+  public static void main(String[] args) throws IOException {
+    AddPerformanceMaxCampaignParams params = new AddPerformanceMaxCampaignParams();
+    if (!params.parseArguments(args)) {
+
+      // Either pass the required parameters for this example on the command line, or insert them
+      // into the code here. See the parameter class definition above for descriptions.
+      params.customerId = Long.parseLong("INSERT_CUSTOMER_ID_HERE");
+
+      // Optional: Specify an audience ID.
+      // params.audienceId = Long.parseLong("INSERT_AUDIENCE_ID_HERE");
+    }
+
+    GoogleAdsClient googleAdsClient = null;
+    try {
+      googleAdsClient = GoogleAdsClient.newBuilder().fromPropertiesFile().build();
+    } catch (FileNotFoundException fnfe) {
+      System.err.printf(
+          "Failed to load GoogleAdsClient configuration from file. Exception: %s%n", fnfe);
+      System.exit(1);
+    } catch (IOException ioe) {
+      System.err.printf("Failed to create GoogleAdsClient. Exception: %s%n", ioe);
+      System.exit(1);
+    }
+
+    try {
+      new AddPerformanceMaxCampaign()
+          .runExample(
+              googleAdsClient, params.customerId, params.audienceId, params.brandGuidelinesEnabled);
+    } catch (GoogleAdsException gae) {
+      // GoogleAdsException is the base class for most exceptions thrown by an API request.
+      // Instances of this exception have a message and a GoogleAdsFailure that contains a
+      // collection of GoogleAdsErrors that indicate the underlying causes of the
+      // GoogleAdsException.
+      System.err.printf(
+          "Request ID %s failed due to GoogleAdsException. Underlying errors:%n",
+          gae.getRequestId());
+      int i = 0;
+      for (GoogleAdsError googleAdsError : gae.getGoogleAdsFailure().getErrorsList()) {
+        System.err.printf("  Error %d: %s%n", i++, googleAdsError);
+      }
+      System.exit(1);
+    }
+  }
+
+  // [START add_performance_max_campaign]
+  /**
+   * Runs the example.
+   *
+   * @param googleAdsClient the Google Ads API client.
+   * @param customerId the client customer ID.
+   * @param audienceId the optional audience ID.
+   * @param brandGuidelinesEnabled indicates if the campaign is enabled for brand guidelines.
+   */
+  private void runExample(
+      GoogleAdsClient googleAdsClient,
+      long customerId,
+      Long audienceId,
+      boolean brandGuidelinesEnabled)
+      throws IOException {
+    // [START add_performance_max_campaign_1]
+    // Performance Max campaigns require that repeated assets such as headlines
+    // and descriptions be created before the campaign.
+    // For the list of required assets for a Performance Max campaign, see
+    // https://developers.google.com/google-ads/api/docs/performance-max/assets
+    //
+    // Creates the headlines.
+    List<String> headlines = ImmutableList.of("Travel", "Travel Reviews", "Book travel");
+    List<String> headlineAssetResourceNames =
+        createMultipleTextAssets(googleAdsClient, customerId, headlines);
+    // Creates the descriptions.
+    List<String> descriptions = ImmutableList.of("Take to the air!", "Fly to the sky!");
+    List<String> descriptionAssetResourceNames =
+        createMultipleTextAssets(googleAdsClient, customerId, descriptions);
+
+    // The below methods create and return MutateOperations that we later
+    // provide to the GoogleAdsService.Mutate method in order to create the
+    // entities in a single request. Since the entities for a Performance Max
+    // campaign are closely tied to one-another, it's considered a best practice
+    // to create them in a single Mutate request, so they all complete
+    // successfully or fail entirely, leaving no orphaned entities. See:
+    // https://developers.google.com/google-ads/api/docs/mutating/overview
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+    mutateOperations.add(createCampaignBudgetOperation(customerId));
+    mutateOperations.add(createPerformanceMaxCampaignOperation(customerId, brandGuidelinesEnabled));
+    mutateOperations.addAll(createCampaignCriterionOperations(customerId));
+    String assetGroupResourceName = ResourceNames.assetGroup(customerId, ASSET_GROUP_TEMPORARY_ID);
+    mutateOperations.addAll(
+        createAssetGroupOperations(
+            customerId,
+            assetGroupResourceName,
+            headlineAssetResourceNames,
+            descriptionAssetResourceNames,
+            brandGuidelinesEnabled));
+    mutateOperations.addAll(
+        createAssetGroupSignalOperations(customerId, assetGroupResourceName, audienceId));
+
+    try (GoogleAdsServiceClient googleAdsServiceClient =
+        googleAdsClient.getLatestVersion().createGoogleAdsServiceClient()) {
+      MutateGoogleAdsResponse response =
+          googleAdsServiceClient.mutate(Long.toString(customerId), mutateOperations);
+      printResponseDetails(response);
+    }
+    // [END add_performance_max_campaign_1]
+  }
+
+  // [START add_performance_max_campaign_2]
+  /** Creates a MutateOperation that creates a new CampaignBudget. */
+  private MutateOperation createCampaignBudgetOperation(long customerId) {
+    CampaignBudget campaignBudget =
+        CampaignBudget.newBuilder()
+            .setName("Performance Max campaign budget #" + getPrintableDateTime())
+            // The budget period already defaults to DAILY.
+            .setAmountMicros(50_000_000)
+            .setDeliveryMethod(BudgetDeliveryMethod.STANDARD)
+            // A Performance Max campaign cannot use a shared campaign budget.
+            .setExplicitlyShared(false)
+            // Set a temporary ID in the budget's resource name, so it can be referenced
+            // by the campaign in later steps.
+            .setResourceName(ResourceNames.campaignBudget(customerId, BUDGET_TEMPORARY_ID))
+            .build();
+
+    return MutateOperation.newBuilder()
+        .setCampaignBudgetOperation(
+            CampaignBudgetOperation.newBuilder().setCreate(campaignBudget).build())
+        .build();
+  }
+
+  // [END add_performance_max_campaign_2]
+
+  // [START add_performance_max_campaign_3]
+  /** Creates a MutateOperation that creates a new Performance Max campaign. */
+  private MutateOperation createPerformanceMaxCampaignOperation(
+      long customerId, boolean brandGuidelinesEnabled) {
+    Campaign performanceMaxCampaign =
+        Campaign.newBuilder()
+            .setName("Performance Max campaign #" + getPrintableDateTime())
+            // Sets the campaign status as PAUSED. The campaign is the only entity in
+            // the mutate request that should have its status set.
+            .setStatus(CampaignStatus.PAUSED)
+            // All Performance Max campaigns have an advertising_channel_type of
+            // PERFORMANCE_MAX. The advertising_channel_sub_type should not be set.
+            .setAdvertisingChannelType(AdvertisingChannelType.PERFORMANCE_MAX)
+            // Bidding strategy must be set directly on the campaign.
+            // Setting a portfolio bidding strategy by resource name is not supported.
+            // Max Conversion and Maximize Conversion Value are the only strategies
+            // supported for Performance Max campaigns.
+            // An optional ROAS (Return on Advertising Spend) can be set for
+            // maximize_conversion_value. The ROAS value must be specified as a ratio in
+            // the API. It is calculated by dividing "total value" by "total spend".
+            // For more information on Maximize Conversion Value, see the support
+            // article: http://support.google.com/google-ads/answer/7684216.
+            // A targetRoas of 3.5 corresponds to a 350% return on ad spend.
+            .setMaximizeConversionValue(
+                MaximizeConversionValue.newBuilder().setTargetRoas(3.5).build())
+            // Sets if the campaign is enabled for brand guidelines. For more information on brand
+            // guidelines, see https://support.google.com/google-ads/answer/14934472.
+            .setBrandGuidelinesEnabled(brandGuidelinesEnabled)
+            // Assigns the resource name with a temporary ID.
+            .setResourceName(
+                ResourceNames.campaign(customerId, PERFORMANCE_MAX_CAMPAIGN_TEMPORARY_ID))
+            // Sets the budget using the given budget resource name.
+            .setCampaignBudget(ResourceNames.campaignBudget(customerId, BUDGET_TEMPORARY_ID))
+            // Declares whether this campaign serves political ads targeting the EU.
+            .setContainsEuPoliticalAdvertising(DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING)
+            // Optional fields.
+            .setStartDate(new DateTime().plusDays(1).toString("yyyyMMdd"))
+            .setEndDate(new DateTime().plusDays(365).toString("yyyyMMdd"))
+            // [START add_pmax_asset_automation_settings]
+            // Configures the optional opt-in/out status for asset automation settings.
+            .addAllAssetAutomationSettings(ImmutableList.of(
+                AssetAutomationSetting.newBuilder()
+                    .setAssetAutomationType(AssetAutomationType.GENERATE_IMAGE_EXTRACTION)
+                    .setAssetAutomationStatus(AssetAutomationStatus.OPTED_IN).build(),
+                AssetAutomationSetting.newBuilder()
+                    .setAssetAutomationType(
+                        AssetAutomationType.FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION)
+                    .setAssetAutomationStatus(AssetAutomationStatus.OPTED_IN).build(),
+                AssetAutomationSetting.newBuilder()
+                    .setAssetAutomationType(AssetAutomationType.TEXT_ASSET_AUTOMATION)
+                    .setAssetAutomationStatus(AssetAutomationStatus.OPTED_IN).build(),
+                AssetAutomationSetting.newBuilder()
+                    .setAssetAutomationType(AssetAutomationType.GENERATE_ENHANCED_YOUTUBE_VIDEOS)
+                    .setAssetAutomationStatus(AssetAutomationStatus.OPTED_IN).build(),
+                AssetAutomationSetting.newBuilder()
+                    .setAssetAutomationType(AssetAutomationType.GENERATE_IMAGE_ENHANCEMENT)
+                    .setAssetAutomationStatus(AssetAutomationStatus.OPTED_IN).build()))
+            // [END add_pmax_asset_automation_settings]
+            .build();
+
+    return MutateOperation.newBuilder()
+        .setCampaignOperation(
+            CampaignOperation.newBuilder().setCreate(performanceMaxCampaign).build())
+        .build();
+  }
+
+  // [END add_performance_max_campaign_3]
+
+  // [START add_performance_max_campaign_4]
+  /** Creates a list of MutateOperations that create new campaign criteria. */
+  private List<MutateOperation> createCampaignCriterionOperations(long customerId) {
+    String campaignResourceName =
+        ResourceNames.campaign(customerId, PERFORMANCE_MAX_CAMPAIGN_TEMPORARY_ID);
+    List<CampaignCriterion> campaignCriteria = new ArrayList<>();
+    // Sets the LOCATION campaign criteria.
+    // Targets all of New York City except Brooklyn.
+    // Location IDs are listed here:
+    // https://developers.google.com/google-ads/api/reference/data/geotargets
+    // and they can also be retrieved using the GeoTargetConstantService as shown
+    // here: https://developers.google.com/google-ads/api/docs/targeting/location-targeting
+    //
+    // We will add one positive location target for New York City (ID=1023191)
+    // and one negative location target for Brooklyn (ID=1022762).
+    // First, adds the positive (negative = False) for New York City.
+    campaignCriteria.add(
+        CampaignCriterion.newBuilder()
+            .setCampaign(campaignResourceName)
+            .setLocation(
+                LocationInfo.newBuilder()
+                    .setGeoTargetConstant(ResourceNames.geoTargetConstant(1023191))
+                    .build())
+            .setNegative(false)
+            .build());
+    // Next adds the negative target for Brooklyn.
+    campaignCriteria.add(
+        CampaignCriterion.newBuilder()
+            .setCampaign(campaignResourceName)
+            .setLocation(
+                LocationInfo.newBuilder()
+                    .setGeoTargetConstant(ResourceNames.geoTargetConstant(1022762))
+                    .build())
+            .setNegative(true)
+            .build());
+    // Sets the LANGUAGE campaign criterion.
+    campaignCriteria.add(
+        CampaignCriterion.newBuilder()
+            .setCampaign(campaignResourceName)
+            // Sets the language.
+            // For a list of all language codes, see:
+            // https://developers.google.com/google-ads/api/reference/data/codes-formats#expandable-7
+            .setLanguage(
+                LanguageInfo.newBuilder()
+                    .setLanguageConstant(ResourceNames.languageConstant(1000)) // English
+                    .build())
+            .build());
+    // Returns a list of mutate operations with one operation per criterion.
+    return campaignCriteria.stream()
+        .map(
+            criterion ->
+                MutateOperation.newBuilder()
+                    .setCampaignCriterionOperation(
+                        CampaignCriterionOperation.newBuilder().setCreate(criterion).build())
+                    .build())
+        .collect(Collectors.toList());
+  }
+
+  // [END add_performance_max_campaign_4]
+
+  // [START add_performance_max_campaign_5]
+  /** Creates multiple text assets and returns the list of resource names. */
+  private List<String> createMultipleTextAssets(
+      GoogleAdsClient googleAdsClient, long customerId, List<String> texts) {
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+    for (String text : texts) {
+      Asset asset = Asset.newBuilder().setTextAsset(TextAsset.newBuilder().setText(text)).build();
+      AssetOperation assetOperation = AssetOperation.newBuilder().setCreate(asset).build();
+      mutateOperations.add(MutateOperation.newBuilder().setAssetOperation(assetOperation).build());
+    }
+
+    List<String> assetResourceNames = new ArrayList<>();
+    // Creates the service client.
+    try (GoogleAdsServiceClient googleAdsServiceClient =
+        googleAdsClient.getLatestVersion().createGoogleAdsServiceClient()) {
+      // Sends the operations in a single Mutate request.
+      MutateGoogleAdsResponse response =
+          googleAdsServiceClient.mutate(Long.toString(customerId), mutateOperations);
+      for (MutateOperationResponse result : response.getMutateOperationResponsesList()) {
+        if (result.hasAssetResult()) {
+          assetResourceNames.add(result.getAssetResult().getResourceName());
+        }
+      }
+      printResponseDetails(response);
+    }
+    return assetResourceNames;
+  }
+
+  // [END add_performance_max_campaign_5]
+
+  // [START add_performance_max_campaign_6]
+  /** Creates a list of MutateOperations that create a new AssetGroup. */
+  private List<MutateOperation> createAssetGroupOperations(
+      long customerId,
+      String assetGroupResourceName,
+      List<String> headlineAssetResourceNames,
+      List<String> descriptionAssetResourceNames,
+      boolean brandGuidelinesEnabled)
+      throws IOException {
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+    String campaignResourceName =
+        ResourceNames.campaign(customerId, PERFORMANCE_MAX_CAMPAIGN_TEMPORARY_ID);
+    // Creates the AssetGroup.
+    AssetGroup assetGroup =
+        AssetGroup.newBuilder()
+            .setName("Performance Max asset group #" + getPrintableDateTime())
+            .setCampaign(campaignResourceName)
+            .addFinalUrls("http://www.example.com")
+            .addFinalMobileUrls("http://www.example.com")
+            .setStatus(AssetGroupStatus.PAUSED)
+            .setResourceName(assetGroupResourceName)
+            .build();
+    AssetGroupOperation assetGroupOperation =
+        AssetGroupOperation.newBuilder().setCreate(assetGroup).build();
+    mutateOperations.add(
+        MutateOperation.newBuilder().setAssetGroupOperation(assetGroupOperation).build());
+
+    // For the list of required assets for a Performance Max campaign, see
+    // https://developers.google.com/google-ads/api/docs/performance-max/assets
+
+    // An AssetGroup is linked to an Asset by creating a new AssetGroupAsset
+    // and providing:
+    //   the resource name of the AssetGroup
+    //   the resource name of the Asset
+    //   the field_type of the Asset in this AssetGroup.
+
+    // To learn more about AssetGroups, see
+    // https://developers.google.com/google-ads/api/docs/performance-max/asset-groups
+
+    // Links the previously created multiple text assets.
+
+    // Links the headline assets.
+    for (String resourceName : headlineAssetResourceNames) {
+      mutateOperations.add(
+          createAssetGroupAssetMutateOperation(
+              AssetFieldType.HEADLINE, resourceName, assetGroupResourceName));
+    }
+
+    // Links the description assets.
+    for (String resourceName : descriptionAssetResourceNames) {
+      mutateOperations.add(
+          createAssetGroupAssetMutateOperation(
+              AssetFieldType.DESCRIPTION, resourceName, assetGroupResourceName));
+    }
+
+    // Creates and links the long headline text asset.
+    List<MutateOperation> createAndLinkTextAssetOperations =
+        createAndLinkTextAsset(customerId, "Travel the World", AssetFieldType.LONG_HEADLINE);
+    mutateOperations.addAll(createAndLinkTextAssetOperations);
+
+    // Creates and links the business name and logo assets.
+    List<MutateOperation> createAndLinkBrandAssets =
+        createAndLinkBrandAssets(
+            customerId,
+            brandGuidelinesEnabled,
+            "Interplanetary Cruises",
+            "https://gaagl.page.link/bjYi",
+            "Marketing Logo");
+    mutateOperations.addAll(createAndLinkBrandAssets);
+
+    // Creates and links the image assets.
+
+    // Creates and links the Marketing Image Asset.
+    createAndLinkTextAssetOperations =
+        createAndLinkImageAsset(
+            customerId,
+            "https://gaagl.page.link/Eit5",
+            AssetFieldType.MARKETING_IMAGE,
+            "Marketing Image");
+    mutateOperations.addAll(createAndLinkTextAssetOperations);
+
+    // Creates and links the Square Marketing Image Asset.
+    createAndLinkTextAssetOperations =
+        createAndLinkImageAsset(
+            customerId,
+            "https://gaagl.page.link/bjYi",
+            AssetFieldType.SQUARE_MARKETING_IMAGE,
+            "Square Marketing Image");
+    mutateOperations.addAll(createAndLinkTextAssetOperations);
+
+    return mutateOperations;
+  }
+
+  // [END add_performance_max_campaign_6]
+
+  // [START add_performance_max_campaign_7]
+  /** Creates a list of MutateOperations that create a new linked text asset. */
+  List<MutateOperation> createAndLinkTextAsset(
+      long customerId, String text, AssetFieldType assetFieldType) {
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+    String assetResourceName = ResourceNames.asset(customerId, getNextTemporaryId());
+    // Creates the Text Asset.
+    Asset asset =
+        Asset.newBuilder()
+            .setResourceName(assetResourceName)
+            .setTextAsset(TextAsset.newBuilder().setText(text).build())
+            .build();
+    AssetOperation assetOperation = AssetOperation.newBuilder().setCreate(asset).build();
+    mutateOperations.add(MutateOperation.newBuilder().setAssetOperation(assetOperation).build());
+
+    // Creates an AssetGroupAsset to link the Asset to the AssetGroup.
+    mutateOperations.add(
+        createAssetGroupAssetMutateOperation(
+            assetFieldType,
+            assetResourceName,
+            ResourceNames.assetGroup(customerId, ASSET_GROUP_TEMPORARY_ID)));
+
+    return mutateOperations;
+  }
+
+  // [END add_performance_max_campaign_7]
+
+  // [START add_performance_max_campaign_8]
+  /** Creates a list of MutateOperations that create a new linked image asset. */
+  List<MutateOperation> createAndLinkImageAsset(
+      long customerId, String url, AssetFieldType assetFieldType, String assetName)
+      throws IOException {
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+    String assetResourceName = ResourceNames.asset(customerId, getNextTemporaryId());
+    // Creates a media file.
+    byte[] assetBytes = ByteStreams.toByteArray(new URL(url).openStream());
+
+    // Creates the Image Asset.
+    Asset asset =
+        Asset.newBuilder()
+            .setResourceName(assetResourceName)
+            .setImageAsset(ImageAsset.newBuilder().setData(ByteString.copyFrom(assetBytes)).build())
+            // Provides a unique friendly name to identify your asset. When there is an existing
+            // image asset with the same content but a different name, the new name will be dropped
+            // silently.
+            .setName(assetName)
+            .build();
+    AssetOperation assetOperation = AssetOperation.newBuilder().setCreate(asset).build();
+    mutateOperations.add(MutateOperation.newBuilder().setAssetOperation(assetOperation).build());
+
+    // Creates an AssetGroupAsset to link the Asset to the AssetGroup.
+    mutateOperations.add(
+        createAssetGroupAssetMutateOperation(
+            assetFieldType,
+            assetResourceName,
+            ResourceNames.assetGroup(customerId, ASSET_GROUP_TEMPORARY_ID)));
+
+    return mutateOperations;
+  }
+
+  // [START create_and_link_brand_assets]
+  /** Creates a list of MutateOperations that create linked brand assets. */
+  List<MutateOperation> createAndLinkBrandAssets(
+      long customerId,
+      boolean brandGuidelinesEnabled,
+      String businessName,
+      String logoUrl,
+      String logoName)
+      throws IOException {
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+
+    // Creates the brand name text asset.
+    String businessNameAssetResourceName = ResourceNames.asset(customerId, getNextTemporaryId());
+    Asset businessNameAsset =
+        Asset.newBuilder()
+            .setResourceName(businessNameAssetResourceName)
+            .setTextAsset(TextAsset.newBuilder().setText(businessName).build())
+            .build();
+    AssetOperation businessNameAssetOperation =
+        AssetOperation.newBuilder().setCreate(businessNameAsset).build();
+    mutateOperations.add(
+        MutateOperation.newBuilder().setAssetOperation(businessNameAssetOperation).build());
+
+    // Creates the logo image asset.
+    String logoAssetResourceName = ResourceNames.asset(customerId, getNextTemporaryId());
+    // Creates a media file.
+    byte[] logoBytes = ByteStreams.toByteArray(new URL(logoUrl).openStream());
+    Asset logoAsset =
+        Asset.newBuilder()
+            .setResourceName(logoAssetResourceName)
+            .setImageAsset(ImageAsset.newBuilder().setData(ByteString.copyFrom(logoBytes)).build())
+            // Provides a unique friendly name to identify your asset. When there is an existing
+            // image asset with the same content but a different name, the new name will be dropped
+            // silently.
+            .setName(logoName)
+            .build();
+    AssetOperation logoImageAssetOperation =
+        AssetOperation.newBuilder().setCreate(logoAsset).build();
+    mutateOperations.add(
+        MutateOperation.newBuilder().setAssetOperation(logoImageAssetOperation).build());
+
+    if (brandGuidelinesEnabled) {
+      // Creates CampaignAsset resources to link the Asset resources to the Campaign.
+      mutateOperations.add(
+          createCampaignAssetMutateOperation(
+              customerId, AssetFieldType.BUSINESS_NAME, businessNameAssetResourceName));
+      mutateOperations.add(
+          createCampaignAssetMutateOperation(
+              customerId, AssetFieldType.LOGO, logoAssetResourceName));
+    } else {
+      // Creates an AssetGroupAsset to link the Asset to the AssetGroup.
+      mutateOperations.add(
+          createAssetGroupAssetMutateOperation(
+              AssetFieldType.BUSINESS_NAME,
+              businessNameAssetResourceName,
+              ResourceNames.assetGroup(customerId, ASSET_GROUP_TEMPORARY_ID)));
+      mutateOperations.add(
+          createAssetGroupAssetMutateOperation(
+              AssetFieldType.LOGO,
+              logoAssetResourceName,
+              ResourceNames.assetGroup(customerId, ASSET_GROUP_TEMPORARY_ID)));
+    }
+
+    return mutateOperations;
+  }
+
+  /** Creates a MutateOperation to add an AssetGroupAsset. */
+  MutateOperation createAssetGroupAssetMutateOperation(
+      AssetFieldType fieldType, String assetResourceName, String assetGroupResourceName) {
+    AssetGroupAsset assetGroupAsset =
+        AssetGroupAsset.newBuilder()
+            .setFieldType(fieldType)
+            .setAssetGroup(assetGroupResourceName)
+            .setAsset(assetResourceName)
+            .build();
+    AssetGroupAssetOperation assetGroupAssetOperation =
+        AssetGroupAssetOperation.newBuilder().setCreate(assetGroupAsset).build();
+    return MutateOperation.newBuilder()
+        .setAssetGroupAssetOperation(assetGroupAssetOperation)
+        .build();
+  }
+
+  /** Creates a MutateOperation to add a CampaignAsset. */
+  MutateOperation createCampaignAssetMutateOperation(
+      long customerId, AssetFieldType fieldType, String assetResourceName) {
+    CampaignAsset campaignAsset =
+        CampaignAsset.newBuilder()
+            .setFieldType(fieldType)
+            .setCampaign(ResourceNames.campaign(customerId, PERFORMANCE_MAX_CAMPAIGN_TEMPORARY_ID))
+            .setAsset(assetResourceName)
+            .build();
+    CampaignAssetOperation campaignAssetOperation =
+        CampaignAssetOperation.newBuilder().setCreate(campaignAsset).build();
+    return MutateOperation.newBuilder().setCampaignAssetOperation(campaignAssetOperation).build();
+  }
+  // [END create_and_link_brand_assets]
+
+  // [END add_performance_max_campaign_8]
+
+  /**
+   * Creates a list of MutateOperations that create {@link
+   * com.google.ads.googleads.v22.resources.AssetGroupSignal} objects.
+   */
+  private List<MutateOperation> createAssetGroupSignalOperations(
+      long customerId, String assetGroupResourceName, Long audienceId) {
+    List<MutateOperation> mutateOperations = new ArrayList<>();
+
+    if (audienceId != null) {
+      // Creates an audience asset group signal.
+      // To learn more about Audience Signals, see:
+      // https://developers.google.com/google-ads/api/performance-max/asset-group-signals#audiences
+      // [START add_performance_max_campaign_9]
+      AssetGroupSignal audienceSignal =
+          AssetGroupSignal.newBuilder()
+              .setAssetGroup(assetGroupResourceName)
+              .setAudience(
+                  AudienceInfo.newBuilder()
+                      .setAudience(ResourceNames.audience(customerId, audienceId)))
+              .build();
+
+      mutateOperations.add(
+          MutateOperation.newBuilder()
+              .setAssetGroupSignalOperation(
+                  AssetGroupSignalOperation.newBuilder().setCreate(audienceSignal))
+              .build());
+      // [END add_performance_max_campaign_9]
+    }
+
+    // Creates a search theme asset group signal.
+    // To learn more about Search Themes Signals, see:
+    // https://developers.google.com/google-ads/api/performance-max/asset-group-signals#search_themes
+    // [START add_performance_max_campaign_10]
+    AssetGroupSignal searchThemeSignal =
+        AssetGroupSignal.newBuilder()
+            .setAssetGroup(assetGroupResourceName)
+            .setSearchTheme(SearchThemeInfo.newBuilder().setText("travel").build())
+            .build();
+
+    mutateOperations.add(
+        MutateOperation.newBuilder()
+            .setAssetGroupSignalOperation(
+                AssetGroupSignalOperation.newBuilder().setCreate(searchThemeSignal))
+            .build());
+    // [END add_performance_max_campaign_10]
+
+    return mutateOperations;
+  }
+
+  /**
+   * Prints the details of a MutateGoogleAdsResponse.
+   *
+   * <p>Parses the "response" oneof field name and uses it to extract the new entity's name and
+   * resource name.
+   */
+  private void printResponseDetails(MutateGoogleAdsResponse response) {
+    // Parses the Mutate response to print details about the entities that were created by the
+    // request.
+    String suffix = "_result";
+    for (MutateOperationResponse result : response.getMutateOperationResponsesList()) {
+      for (Entry<FieldDescriptor, Object> responseFields : result.getAllFields().entrySet()) {
+        String fieldName = responseFields.getKey().getName();
+        String value = responseFields.getValue().toString().trim();
+        if (fieldName.endsWith(suffix)) {
+          fieldName = fieldName.substring(0, fieldName.length() - suffix.length());
+        }
+        System.out.printf("Created a(n) %s with %s.%n", fieldName, value);
+      }
+    }
+  }
+
+  /** Returns the next temporary ID and decreases it by one. */
+  private long getNextTemporaryId() {
+    return temporaryId--;
+  }
+  // [END add_performance_max_campaign]
+}
